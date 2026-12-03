@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Card Vault</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ============ LOCK / SETUP SCREEN ============ -->
+<div id="lockScreen" class="lock-screen">
+  <div class="lock-card">
+    <div class="lock-logo">🔒</div>
+    <h1>Card Vault</h1>
+    <p id="lockSubtitle" class="muted">Loading…</p>
+
+    <form id="setupForm" class="hidden" autocomplete="off">
+      <p class="muted small">Create a master passphrase. It encrypts everything below and never leaves this browser — if you forget it, your cards can't be recovered.</p>
+      <input type="password" id="setupPass1" placeholder="New master passphrase" required minlength="6" autocomplete="new-password" />
+      <input type="password" id="setupPass2" placeholder="Confirm passphrase" required minlength="6" autocomplete="new-password" />
+      <div id="setupError" class="form-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block">Create vault</button>
+    </form>
+
+    <form id="unlockForm" class="hidden" autocomplete="off">
+      <input type="password" id="unlockPass" placeholder="Master passphrase" required autocomplete="current-password" autofocus />
+      <div id="unlockError" class="form-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block">Unlock</button>
+      <button type="button" id="restoreInsteadBtn" class="btn btn-ghost btn-block">Restore from backup file instead</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ MAIN APP ============ -->
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand">🔒 Card Vault</div>
+    <input type="search" id="searchInput" class="search-input" placeholder="Search bank, nickname, holder…" />
+    <div class="spacer"></div>
+    <button id="exportBtn" class="btn btn-ghost" title="Export encrypted backup">Export</button>
+    <button id="importBtn" class="btn btn-ghost" title="Import encrypted backup">Import</button>
+    <button id="addCardBtn" class="btn btn-primary">+ Add card</button>
+    <button id="lockBtn" class="btn btn-ghost" title="Lock vault">Lock</button>
+  </header>
+
+  <main class="content">
+    <div id="emptyState" class="empty-state hidden">
+      <div class="empty-emoji">💳</div>
+      <h2>No cards yet</h2>
+      <p class="muted">Add your first credit or debit card to get started.</p>
+      <button class="btn btn-primary" id="emptyAddBtn">+ Add card</button>
+    </div>
+    <div id="cardGrid" class="card-grid"></div>
+  </main>
+</div>
+
+<input type="file" id="importFile" accept="application/json,.json" class="hidden" />
+
+<!-- ============ ADD / EDIT MODAL ============ -->
+<div id="editModal" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 id="editModalTitle">Add card</h2>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <form id="cardForm" class="modal-body">
+      <div class="form-grid">
+        <label>Bank / Issuer
+          <input type="text" id="f_bank" required placeholder="e.g. HDFC Bank" />
+        </label>
+        <label>Nickname
+          <input type="text" id="f_nickname" placeholder="e.g. Travel card" />
+        </label>
+        <label>Card type
+          <select id="f_type">
+            <option value="Credit">Credit</option>
+            <option value="Debit">Debit</option>
+          </select>
+        </label>
+        <label>Network
+          <select id="f_network">
+            <option value="Visa">Visa</option>
+            <option value="Mastercard">Mastercard</option>
+            <option value="RuPay">RuPay</option>
+            <option value="Amex">Amex</option>
+            <option value="Discover">Discover</option>
+            <option value="Other">Other</option>
+          </select>
+        </label>
+        <label>Cardholder name
+          <input type="text" id="f_holder" placeholder="As printed on card" />
+        </label>
+        <label>Card number
+          <input type="text" id="f_number" inputmode="numeric" placeholder="•••• •••• •••• ••••" required />
+        </label>
+        <label>Expiry (MM/YY)
+          <input type="text" id="f_expiry" placeholder="MM/YY" maxlength="5" />
+        </label>
+        <label>CVV
+          <input type="text" id="f_cvv" inputmode="numeric" maxlength="4" placeholder="•••" />
+        </label>
+        <label class="span-2">Notes
+          <textarea id="f_notes" rows="2" placeholder="Billing date, limit, anything worth remembering"></textarea>
+        </label>
+      </div>
+
+      <div class="image-row">
+        <div class="image-upload" id="frontUploadBox">
+          <input type="file" id="f_front" accept="image/*" class="hidden" />
+          <div class="image-preview-wrap">
+            <img id="frontPreview" class="image-preview hidden" />
+            <div class="image-placeholder" id="frontPlaceholder">📷 Upload front</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-small" data-remove-image="front">Remove</button>
+        </div>
+        <div class="image-upload" id="backUploadBox">
+          <input type="file" id="f_back" accept="image/*" class="hidden" />
+          <div class="image-preview-wrap">
+            <img id="backPreview" class="image-preview hidden" />
+            <div class="image-placeholder" id="backPlaceholder">📷 Upload back</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-small" data-remove-image="back">Remove</button>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save card</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ VIEW MODAL ============ -->
+<div id="viewModal" class="modal-backdrop hidden">
+  <div class="modal modal-view">
+    <div class="modal-header">
+      <h2 id="viewBankName">Bank</h2>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="viewCardVisual" class="card-visual">
+        <div class="card-visual-top">
+          <span id="viewNetwork" class="network-badge">Visa</span>
+          <span id="viewType" class="type-badge">Credit</span>
+        </div>
+        <div class="card-visual-number" id="viewNumber">•••• •••• •••• ••••</div>
+        <div class="card-visual-bottom">
+          <div>
+            <div class="label">Card holder</div>
+            <div id="viewHolder">—</div>
+          </div>
+          <div>
+            <div class="label">Expires</div>
+            <div id="viewExpiry">—</div>
+          </div>
+          <div>
+            <div class="label">CVV</div>
+            <div id="viewCvv">•••</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="view-actions">
+        <button class="btn btn-ghost btn-small" id="revealBtn">👁 Reveal</button>
+        <button class="btn btn-ghost btn-small" id="copyNumberBtn">Copy number</button>
+        <button class="btn btn-ghost btn-small" id="copyCvvBtn">Copy CVV</button>
+      </div>
+
+      <p id="viewNotes" class="muted notes-text"></p>
+
+      <div class="view-images">
+        <div>
+          <div class="label">Front</div>
+          <img id="viewFrontImg" class="scan-image hidden" />
+          <div id="viewFrontNone" class="muted small">No image</div>
+        </div>
+        <div>
+          <div class="label">Back</div>
+          <img id="viewBackImg" class="scan-image hidden" />
+          <div id="viewBackNone" class="muted small">No image</div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger" id="deleteCardBtn">Delete</button>
+        <button type="button" class="btn btn-ghost" id="editCardBtn">Edit</button>
+        <button type="button" class="btn btn-primary" data-close>Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ IMAGE LIGHTBOX ============ -->
+<div id="lightbox" class="lightbox hidden">
+  <img id="lightboxImg" />
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
