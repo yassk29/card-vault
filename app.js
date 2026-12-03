@@ -241,15 +241,35 @@ async function loadCards() {
   cards.sort((a, b) => (a.bank || "").localeCompare(b.bank || ""));
 }
 
-function networkClass(network) {
-  const map = {
-    Visa: "net-visa",
-    Mastercard: "net-mastercard",
-    RuPay: "net-rupay",
-    Amex: "net-amex",
-    Discover: "net-discover",
-  };
-  return map[network] || "net-other";
+// Deterministic gradient per bank name, so the same bank always renders the
+// same color (independent of card network/variant).
+const BANK_GRADIENTS = [
+  ["#1a237e", "#3949ab"],
+  ["#b71c1c", "#ef6c00"],
+  ["#1b5e20", "#2e7d32"],
+  ["#006064", "#00838f"],
+  ["#4a148c", "#7b1fa2"],
+  ["#880e4f", "#c2185b"],
+  ["#263238", "#546e7a"],
+  ["#e65100", "#ff8f00"],
+  ["#0d47a1", "#1976d2"],
+  ["#3e2723", "#6d4c41"],
+  ["#004d40", "#00695c"],
+  ["#311b92", "#512da8"],
+];
+
+function hashString(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash);
+}
+
+function bankGradient(bank) {
+  const key = (bank || "").trim().toLowerCase() || "unnamed bank";
+  const [c1, c2] = BANK_GRADIENTS[hashString(key) % BANK_GRADIENTS.length];
+  return `linear-gradient(135deg, ${c1}, ${c2})`;
 }
 
 function maskNumber(num, full) {
@@ -284,7 +304,8 @@ function renderGrid() {
 
   for (const c of filtered) {
     const tile = document.createElement("div");
-    tile.className = `card-tile ${networkClass(c.network)}`;
+    tile.className = "card-tile";
+    tile.style.background = bankGradient(c.bank);
     tile.innerHTML = `
       <div class="card-tile-top">
         <div>
@@ -321,18 +342,6 @@ function detectNetwork(digits) {
   return null;
 }
 
-// expected total-digit lengths per network; null = no strict expectation ("Other")
-function expectedLengths(network) {
-  switch (network) {
-    case "Amex": return [15];
-    case "Mastercard": return [16];
-    case "RuPay": return [16];
-    case "Discover": return [16, 19];
-    case "Visa": return [13, 16, 19];
-    default: return null;
-  }
-}
-
 function groupDigits(digits, network) {
   if (network === "Amex") {
     const parts = [];
@@ -346,22 +355,6 @@ function groupDigits(digits, network) {
     return parts.join(" ");
   }
   return digits.replace(/(.{4})/g, "$1 ").trim();
-}
-
-function luhnValid(digits) {
-  if (!digits) return false;
-  let sum = 0;
-  let alt = false;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let n = parseInt(digits[i], 10);
-    if (alt) {
-      n *= 2;
-      if (n > 9) n -= 9;
-    }
-    sum += n;
-    alt = !alt;
-  }
-  return sum % 10 === 0;
 }
 
 function formatNumberInputLive(input) {
@@ -387,29 +380,6 @@ function formatNumberInputLive(input) {
   input.setSelectionRange(newCaret, newCaret);
 }
 
-function validateCardNumberField() {
-  const digits = $("#f_number").value.replace(/\D/g, "");
-  const network = $("#f_network").value;
-  const hint = $("#numberHint");
-  if (!digits) {
-    hint.textContent = "";
-    hint.className = "field-hint";
-    return;
-  }
-  const lens = expectedLengths(network);
-  if (lens && !lens.includes(digits.length)) {
-    hint.textContent = `⚠ ${network} cards are usually ${lens.join(" or ")} digits — this one has ${digits.length}.`;
-    hint.className = "field-hint warn";
-    return;
-  }
-  if (!luhnValid(digits)) {
-    hint.textContent = "⚠ That number doesn't pass the usual card checksum — double check the digits.";
-    hint.className = "field-hint warn";
-    return;
-  }
-  hint.textContent = `✓ Looks like a valid ${network} number`;
-  hint.className = "field-hint ok";
-}
 
 /* ---------------------- Expiry: auto-slash / validate ---------------------- */
 
@@ -470,8 +440,6 @@ function resetForm() {
   $("#backPreview").classList.add("hidden");
   $("#backPreview").src = "";
   $("#backPlaceholder").classList.remove("hidden");
-  $("#numberHint").textContent = "";
-  $("#numberHint").className = "field-hint";
   $("#expiryHint").textContent = "";
   $("#expiryHint").className = "field-hint";
   $("#formError").classList.add("hidden");
@@ -506,7 +474,6 @@ function openEditModal(id) {
   $("#f_limit").value = c.creditLimit || "";
   $("#f_notes").value = c.notes || "";
   updateLimitFieldVisibility();
-  validateCardNumberField();
   validateExpiryField();
   if (c.frontImage) {
     frontImageData = c.frontImage;
@@ -533,7 +500,7 @@ document.querySelectorAll("[data-close]").forEach((btn) => {
 });
 
 // auto-detect network from first digits (editable — user can still override),
-// then format into groups (Amex: 4-6-5, others: 4-4-4-4) and validate live.
+// then format into groups (Amex: 4-6-5, others: 4-4-4-4).
 $("#f_number").addEventListener("input", (e) => {
   const digits = e.target.value.replace(/\D/g, "");
   const guess = detectNetwork(digits);
@@ -541,12 +508,10 @@ $("#f_number").addEventListener("input", (e) => {
     $("#f_network").value = guess;
   }
   formatNumberInputLive(e.target);
-  validateCardNumberField();
 });
 $("#f_network").addEventListener("change", () => {
   $("#f_network").dataset.touched = "1";
   formatNumberInputLive($("#f_number"));
-  validateCardNumberField();
 });
 
 $("#f_expiry").addEventListener("input", (e) => {
@@ -562,6 +527,41 @@ function updateLimitFieldVisibility() {
   }
 }
 $("#f_type").addEventListener("change", updateLimitFieldVisibility);
+
+// Indian-style comma grouping as you type, e.g. 200000 -> 2,00,000
+function formatIndianGrouping(digits) {
+  if (!digits) return "";
+  let last3 = digits.slice(-3);
+  let rest = digits.slice(0, -3);
+  if (rest) {
+    rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+    return `${rest},${last3}`;
+  }
+  return last3;
+}
+
+$("#f_limit").addEventListener("input", (e) => {
+  const input = e.target;
+  const caretPos = input.selectionStart ?? input.value.length;
+  const digitsBeforeCaret = input.value.slice(0, caretPos).replace(/\D/g, "").length;
+  const digits = input.value.replace(/\D/g, "").slice(0, 12);
+  const formatted = formatIndianGrouping(digits);
+  input.value = formatted;
+
+  let seen = 0;
+  let newCaret = formatted.length;
+  for (let i = 0; i < formatted.length; i++) {
+    if (/\d/.test(formatted[i])) {
+      seen++;
+      if (seen === digitsBeforeCaret) {
+        newCaret = i + 1;
+        break;
+      }
+    }
+  }
+  if (digitsBeforeCaret === 0) newCaret = 0;
+  input.setSelectionRange(newCaret, newCaret);
+});
 
 const UNSUPPORTED_IMAGE_EXT = /\.(heic|heif)$/i;
 
@@ -744,7 +744,8 @@ function openViewModal(id) {
   }
 
   const visual = $("#viewCardVisual");
-  visual.className = `card-visual ${networkClass(c.network)}`;
+  visual.className = "card-visual";
+  visual.style.background = bankGradient(c.bank);
 
   if (c.frontImage) {
     $("#viewFrontImg").src = c.frontImage;
