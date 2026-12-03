@@ -28,6 +28,7 @@
       <div id="unlockError" class="form-error hidden"></div>
       <button type="submit" class="btn btn-primary btn-block">Unlock</button>
       <button type="button" id="restoreInsteadBtn" class="btn btn-ghost btn-block">Restore from backup file instead</button>
+      <button type="button" id="restoreDriveBtn" class="btn btn-ghost btn-block">Restore from Google Drive instead</button>
     </form>
   </div>
 </div>
@@ -40,6 +41,14 @@
     <div class="spacer"></div>
     <button id="exportBtn" class="btn btn-ghost" title="Export encrypted backup">Export</button>
     <button id="importBtn" class="btn btn-ghost" title="Import encrypted backup">Import</button>
+    <button id="driveConnectBtn" class="btn btn-ghost" title="Sign in with Google to sync across devices">Sign in with Google</button>
+    <div id="driveProfile" class="drive-profile hidden">
+      <img id="driveAvatar" class="drive-avatar hidden" alt="" />
+      <span id="driveName" class="drive-name"></span>
+      <button id="driveSignOutBtn" class="btn btn-ghost btn-small" title="Sign out of Google">Sign out</button>
+    </div>
+    <button id="drivePushBtn" class="btn btn-ghost hidden" title="Upload your encrypted vault to Google Drive">Sync to Drive</button>
+    <button id="drivePullBtn" class="btn btn-ghost hidden" title="Replace this vault with what's stored in Google Drive">Pull from Drive</button>
     <button id="addCardBtn" class="btn btn-primary">+ Add card</button>
     <button id="lockBtn" class="btn btn-ghost" title="Lock vault">Lock</button>
   </header>
@@ -91,19 +100,25 @@
         <label>Cardholder name
           <input type="text" id="f_holder" placeholder="As printed on card" />
         </label>
-        <label>Card number
-          <input type="text" id="f_number" inputmode="numeric" placeholder="•••• •••• •••• ••••" required />
+        <label class="span-2">Card number
+          <input type="text" id="f_number" inputmode="numeric" placeholder="•••• •••• •••• ••••" maxlength="23" required />
+          <div id="numberHint" class="field-hint"></div>
         </label>
         <label>Expiry (MM/YY)
-          <input type="text" id="f_expiry" placeholder="MM/YY" maxlength="5" />
+          <input type="text" id="f_expiry" inputmode="numeric" placeholder="MM/YY" maxlength="5" />
+          <div id="expiryHint" class="field-hint"></div>
         </label>
         <label>CVV
           <input type="text" id="f_cvv" inputmode="numeric" maxlength="4" placeholder="•••" />
         </label>
+        <label id="limitField" class="hidden">Credit limit (optional)
+          <input type="text" id="f_limit" inputmode="numeric" placeholder="e.g. 2,00,000" />
+        </label>
         <label class="span-2">Notes
-          <textarea id="f_notes" rows="2" placeholder="Billing date, limit, anything worth remembering"></textarea>
+          <textarea id="f_notes" rows="2" placeholder="Billing date, anything worth remembering"></textarea>
         </label>
       </div>
+      <div id="formError" class="form-error hidden"></div>
 
       <div class="image-row">
         <div class="image-upload" id="frontUploadBox">
@@ -168,6 +183,11 @@
         <button class="btn btn-ghost btn-small" id="copyCvvBtn">Copy CVV</button>
       </div>
 
+      <div id="viewLimitRow" class="hidden limit-row">
+        <span class="label">Credit limit</span>
+        <span id="viewLimit"></span>
+      </div>
+
       <p id="viewNotes" class="muted notes-text"></p>
 
       <div class="view-images">
@@ -199,6 +219,7 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="app.js"></script>
 </body>
 </html>

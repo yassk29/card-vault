@@ -83,6 +83,14 @@ input:focus, select:focus, textarea:focus {
   font-size: 0.85rem;
 }
 
+.field-hint {
+  font-size: 0.78rem;
+  min-height: 1em;
+}
+.field-hint.ok { color: #2e7d32; }
+.field-hint.warn { color: #b26a00; }
+.field-hint.err { color: var(--danger); }
+
 /* ---------- Buttons ---------- */
 .btn {
   border: none;
@@ -129,6 +137,30 @@ input:focus, select:focus, textarea:focus {
   flex-wrap: wrap;
 }
 .brand { font-weight: 700; font-size: 1.05rem; }
+
+.drive-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.drive-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.drive-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .search-input { max-width: 320px; }
 .spacer { flex: 1; }
 
@@ -284,6 +316,8 @@ input:focus, select:focus, textarea:focus {
 .card-visual-bottom .label { font-size: 0.68rem; opacity: 0.75; text-transform: uppercase; margin-bottom: 2px; }
 
 .view-actions { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.limit-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); margin-top: 4px; }
+.limit-row .label { margin-bottom: 0; }
 .notes-text { white-space: pre-wrap; }
 
 .view-images {
