@@ -79,10 +79,14 @@ Then visit `http://localhost:2900`.
    clipboard, or zoom into the card photos.
 4. **Documents:** switch to the "Documents" tab to upload any file (PDFs,
    scans, anything up to 25MB) — encrypted the same way as your cards. View,
-   download, or delete from there. Use "+ New folder" to organize documents
-   into folders (e.g. "Identity", "Property") — move a document between
-   folders from the dropdown on its tile; deleting a folder keeps its
-   documents, just marks them Unfiled.
+   download, share to WhatsApp, or delete from there. Use "+ New folder" to
+   organize documents into folders (e.g. "Identity", "Property") — move a
+   document between folders from the dropdown on its tile, or search by
+   filename in the Documents search box; deleting a folder keeps its
+   documents, just marks them Unfiled. "WhatsApp" opens your device's native
+   share sheet with the file attached where that's supported; otherwise it
+   downloads the file and opens a WhatsApp chat so you can attach it
+   yourself — browsers don't let a page hand a file to WhatsApp directly.
 5. **Back up:** "Export" downloads an encrypted `card-vault-backup-*.json`
    file (still needs your passphrase to read) — useful if you clear browser
    data or move to a new machine. "Import" restores from one of these files.

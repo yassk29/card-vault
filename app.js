@@ -1044,6 +1044,37 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
+// Browsers only let a page hand a file to another app through the native share
+// sheet (Web Share API) — there's no way to push a file into WhatsApp Web via a
+// link. Where the share sheet supports files (most mobile browsers, some
+// desktop ones), the user picks WhatsApp from it directly. Where it doesn't, we
+// fall back to downloading the file and opening a WhatsApp chat so the user can
+// attach it themselves in one extra tap. Everything here runs synchronously
+// inside the click (no `await` before `window.open`/`a.click()`) — browsers
+// only honor those as user-initiated if they fire before the handler yields,
+// otherwise popup blockers silently swallow them.
+function shareDocToWhatsApp(d) {
+  const blob = dataUrlToBlob(d.dataUrl);
+  const file = new File([blob], d.name, { type: d.mimeType || "application/octet-stream" });
+
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: d.name }).catch((err) => {
+      if (err && err.name === "AbortError") return; // user cancelled the share sheet
+      console.error("Web Share failed", err);
+    });
+    return;
+  }
+
+  window.open(`https://wa.me/?text=${encodeURIComponent(`Sharing "${d.name}" — attaching it now.`)}`, "_blank");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = d.name;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast("Your browser can't hand files to WhatsApp directly — downloaded it, attach it in the chat that just opened.");
+}
+
 function folderOptionsHtml(selectedId) {
   let html = `<option value="" ${!selectedId ? "selected" : ""}>Unfiled</option>`;
   for (const f of folders) {
@@ -1158,6 +1189,7 @@ function renderDocuments() {
       <div class="doc-actions">
         <button type="button" class="btn btn-ghost btn-small" data-doc-view="${d.id}">View</button>
         <button type="button" class="btn btn-ghost btn-small" data-doc-download="${d.id}">Download</button>
+        <button type="button" class="btn btn-whatsapp btn-small" data-doc-whatsapp="${d.id}" title="Share to WhatsApp">📲 WhatsApp</button>
         <button type="button" class="btn btn-ghost btn-small" data-doc-delete="${d.id}">Delete</button>
       </div>
     `;
@@ -1223,6 +1255,7 @@ $("#docsGrid").addEventListener("change", async (e) => {
 $("#docsGrid").addEventListener("click", async (e) => {
   const viewId = e.target.dataset.docView;
   const downloadId = e.target.dataset.docDownload;
+  const whatsappId = e.target.dataset.docWhatsapp;
   const deleteId = e.target.dataset.docDelete;
 
   if (viewId) {
@@ -1248,6 +1281,13 @@ $("#docsGrid").addEventListener("click", async (e) => {
     a.download = d.name;
     a.click();
     URL.revokeObjectURL(url);
+    return;
+  }
+
+  if (whatsappId) {
+    const d = documents.find((x) => x.id === whatsappId);
+    if (!d) return;
+    shareDocToWhatsApp(d);
     return;
   }
 

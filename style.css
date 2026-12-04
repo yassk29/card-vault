@@ -218,18 +218,24 @@ input:focus, select:focus, textarea:focus {
 .docs-toolbar {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
-  flex-wrap: wrap;
   margin-bottom: 16px;
 }
-.docs-toolbar-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.docs-toolbar-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
 
 .folder-bar {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .folder-pill {
   border: 1px solid var(--border);
@@ -291,6 +297,8 @@ input:focus, select:focus, textarea:focus {
 }
 .doc-meta { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
 .doc-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn-whatsapp { background: #25d366; color: #fff; }
+.btn-whatsapp:hover { opacity: 0.88; }
 
 /* ---------- Card tile (dashboard) ---------- */
 .card-tile {
@@ -476,4 +484,6 @@ input:focus, select:focus, textarea:focus {
   .search-input { max-width: 100%; order: 3; flex-basis: 100%; }
   .docs-grid { grid-template-columns: 1fr; }
   .doc-tile { flex-wrap: wrap; }
+  .docs-toolbar { flex-wrap: wrap; }
+  .docs-toolbar-actions { margin-left: 0; flex-basis: 100%; }
 }
