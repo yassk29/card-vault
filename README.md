@@ -65,10 +65,10 @@ locally:
 
 ```bash
 cd ~/Documents/card-vault
-python3 -m http.server 8080
+python3 -m http.server 2900
 ```
 
-Then visit `http://localhost:8080`.
+Then visit `http://localhost:2900`.
 
 1. **First run:** create a master passphrase (6+ characters). Remember it —
    there is no "forgot password" option, on purpose.
@@ -77,10 +77,16 @@ Then visit `http://localhost:8080`.
 3. **Find a card fast:** search by bank, nickname, or cardholder; click a
    tile to view it, reveal the full number/CVV, copy either to your
    clipboard, or zoom into the card photos.
-4. **Back up:** "Export" downloads an encrypted `card-vault-backup-*.json`
+4. **Documents:** switch to the "Documents" tab to upload any file (PDFs,
+   scans, anything up to 15MB) — encrypted the same way as your cards. View,
+   download, or delete from there.
+5. **Back up:** "Export" downloads an encrypted `card-vault-backup-*.json`
    file (still needs your passphrase to read) — useful if you clear browser
    data or move to a new machine. "Import" restores from one of these files.
-5. **Lock:** click "Lock" any time to clear the key from memory; your data
+   Documents are included in the backup and in Google Drive sync.
+6. **Change your passphrase:** "Change passphrase" re-encrypts every card and
+   document under a new key, without needing to re-add anything.
+7. **Lock:** click "Lock" any time to clear the key from memory; your data
    stays encrypted in IndexedDB until you unlock again.
 
 ## Publishing this to your own GitHub

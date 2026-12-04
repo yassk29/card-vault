@@ -7,12 +7,13 @@
    ====================================================================== */
 
 const DB_NAME = "cardVaultDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const VERIFIER_PLAINTEXT = "card-vault-ok";
 
 let db = null;
 let cryptoKey = null; // CryptoKey, held only in memory while unlocked
 let cards = []; // decrypted in-memory list: {id, iv, ...fields}
+let documents = []; // decrypted in-memory list: {id, name, mimeType, size, dataUrl, addedAt}
 
 /* ---------------------- IndexedDB helpers ---------------------- */
 
@@ -26,6 +27,9 @@ function openDb() {
       }
       if (!d.objectStoreNames.contains("cards")) {
         d.createObjectStore("cards", { keyPath: "id" });
+      }
+      if (!d.objectStoreNames.contains("documents")) {
+        d.createObjectStore("documents", { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -183,6 +187,7 @@ setupForm.addEventListener("submit", async (e) => {
   await idbPut("meta", { id: "config", salt: saltB64, verifier });
   cryptoKey = key;
   cards = [];
+  documents = [];
   showApp();
 });
 
@@ -201,6 +206,7 @@ unlockForm.addEventListener("submit", async (e) => {
     }
     cryptoKey = key;
     await loadCards();
+    await loadDocuments();
     showApp();
   } catch (_err) {
     err.textContent = "Wrong passphrase. Try again.";
@@ -211,6 +217,7 @@ unlockForm.addEventListener("submit", async (e) => {
 $("#lockBtn").addEventListener("click", () => {
   cryptoKey = null;
   cards = [];
+  documents = [];
   $("#unlockPass").value = "";
   appEl.classList.add("hidden");
   lockScreen.classList.remove("hidden");
@@ -219,11 +226,125 @@ $("#lockBtn").addEventListener("click", () => {
   lockSubtitle.textContent = "Enter your master passphrase to unlock.";
 });
 
+/* ---------------------- Change passphrase ---------------------- */
+
+const changePassModal = $("#changePassModal");
+const changePassForm = $("#changePassForm");
+
+$("#changePassBtn").addEventListener("click", () => {
+  changePassForm.reset();
+  $("#changePassError").classList.add("hidden");
+  changePassModal.classList.remove("hidden");
+});
+
+changePassForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#changePassError");
+  err.classList.add("hidden");
+
+  const current = $("#cp_current").value;
+  const next1 = $("#cp_new1").value;
+  const next2 = $("#cp_new2").value;
+
+  if (next1 !== next2) {
+    err.textContent = "New passphrases don't match.";
+    err.classList.remove("hidden");
+    return;
+  }
+  if (next1.length < 6) {
+    err.textContent = "Use at least 6 characters.";
+    err.classList.remove("hidden");
+    return;
+  }
+
+  const submitBtn = changePassForm.querySelector('button[type="submit"]');
+  const originalLabel = submitBtn.textContent;
+
+  try {
+    const meta = await idbGet("meta", "config");
+    let currentlyValid = false;
+    try {
+      const currentKey = await deriveKey(current, meta.salt);
+      const check = await decryptObj(currentKey, meta.verifier);
+      currentlyValid = check.check === VERIFIER_PLAINTEXT;
+    } catch (_err) {
+      currentlyValid = false;
+    }
+    if (!currentlyValid) {
+      err.textContent = "Current passphrase is incorrect.";
+      err.classList.remove("hidden");
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Updating…";
+
+    const newSalt = crypto.getRandomValues(new Uint8Array(16));
+    const newSaltB64 = b64enc(newSalt);
+    const newKey = await deriveKey(next1, newSaltB64);
+    const newVerifier = await encryptObj(newKey, { check: VERIFIER_PLAINTEXT });
+
+    // We already hold every card's (and document's) plaintext in memory —
+    // re-encrypt each under the new key rather than decrypting from disk
+    // again. Do all the (fast, parallel) crypto work before touching
+    // IndexedDB, so there's no window where some records are re-keyed and
+    // others aren't.
+    const [reEncryptedCards, reEncryptedDocs] = await Promise.all([
+      Promise.all(
+        cards.map(async (c) => {
+          const { id, ...fields } = c;
+          const encrypted = await encryptObj(newKey, fields);
+          return { id, ...encrypted };
+        })
+      ),
+      Promise.all(
+        documents.map(async (d) => {
+          const { id, ...fields } = d;
+          const encrypted = await encryptObj(newKey, fields);
+          return { id, ...encrypted };
+        })
+      ),
+    ]);
+    for (const rec of reEncryptedCards) {
+      await idbPut("cards", rec);
+    }
+    for (const rec of reEncryptedDocs) {
+      await idbPut("documents", rec);
+    }
+    await idbPut("meta", { id: "config", salt: newSaltB64, verifier: newVerifier });
+
+    cryptoKey = newKey;
+    changePassModal.classList.add("hidden");
+    toast("Master passphrase updated");
+  } catch (err2) {
+    console.error("Failed to change passphrase", err2);
+    err.textContent = "Couldn't update the passphrase — nothing was changed. Try again.";
+    err.classList.remove("hidden");
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = originalLabel;
+  }
+});
+
 function showApp() {
   lockScreen.classList.add("hidden");
   appEl.classList.remove("hidden");
   renderGrid();
+  renderDocuments();
 }
+
+/* ---------------------- Tab switching (Cards / Documents) ---------------------- */
+
+function switchTab(which) {
+  const isCards = which === "cards";
+  $("#tabCardsBtn").classList.toggle("active", isCards);
+  $("#tabDocsBtn").classList.toggle("active", !isCards);
+  $("#cardsSection").classList.toggle("hidden", !isCards);
+  $("#documentsSection").classList.toggle("hidden", isCards);
+  $("#searchInput").classList.toggle("hidden", !isCards);
+}
+$("#tabCardsBtn").addEventListener("click", () => switchTab("cards"));
+$("#tabDocsBtn").addEventListener("click", () => switchTab("docs"));
 
 /* ---------------------- Load / render cards ---------------------- */
 
@@ -241,34 +362,56 @@ async function loadCards() {
   cards.sort((a, b) => (a.bank || "").localeCompare(b.bank || ""));
 }
 
-// Deterministic gradient per bank name, so the same bank always renders the
-// same color (independent of card network/variant).
-const BANK_GRADIENTS = [
-  ["#1a237e", "#3949ab"],
-  ["#b71c1c", "#ef6c00"],
-  ["#1b5e20", "#2e7d32"],
-  ["#006064", "#00838f"],
-  ["#4a148c", "#7b1fa2"],
-  ["#880e4f", "#c2185b"],
-  ["#263238", "#546e7a"],
-  ["#e65100", "#ff8f00"],
-  ["#0d47a1", "#1976d2"],
-  ["#3e2723", "#6d4c41"],
-  ["#004d40", "#00695c"],
-  ["#311b92", "#512da8"],
-];
-
-function hashString(str) {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+async function loadDocuments() {
+  const records = await idbGetAll("documents");
+  documents = [];
+  for (const rec of records) {
+    try {
+      const decrypted = await decryptObj(cryptoKey, rec);
+      documents.push({ id: rec.id, ...decrypted });
+    } catch (e) {
+      console.error("Failed to decrypt document", rec.id, e);
+    }
   }
-  return Math.abs(hash);
+  documents.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 }
+
+// Gradient per bank name, so the same bank always renders the same color
+// (independent of card network/variant). Every distinct bank currently in
+// the vault gets its OWN color — assigned by sorted position, not a hash —
+// so two different banks never collide on the same color as long as there
+// are no more distinct banks than colors below.
+const BANK_GRADIENTS = [
+  ["#1a237e", "#3949ab"], // indigo
+  ["#b71c1c", "#e53935"], // red
+  ["#1b5e20", "#43a047"], // green
+  ["#006064", "#00acc1"], // teal
+  ["#4a148c", "#8e24aa"], // purple
+  ["#880e4f", "#d81b60"], // pink
+  ["#263238", "#607d8b"], // blue-grey
+  ["#e65100", "#fb8c00"], // orange
+  ["#0d47a1", "#1e88e5"], // blue
+  ["#3e2723", "#795548"], // brown
+  ["#004d40", "#00897b"], // dark teal
+  ["#311b92", "#5e35b1"], // deep purple
+  ["#4e0330", "#9c2766"], // maroon
+  ["#33691e", "#7cb342"], // olive
+  ["#01579b", "#039be5"], // steel blue
+  ["#4a0404", "#ad2e2e"], // brick red
+  ["#1a3c34", "#2f7a63"], // forest
+  ["#5d4037", "#8d6e63"], // taupe
+  ["#37474f", "#78909c"], // slate
+  ["#212121", "#616161"], // neutral grey (fallback for overflow)
+];
 
 function bankGradient(bank) {
   const key = (bank || "").trim().toLowerCase() || "unnamed bank";
-  const [c1, c2] = BANK_GRADIENTS[hashString(key) % BANK_GRADIENTS.length];
+  const distinctBanks = Array.from(
+    new Set(cards.map((c) => (c.bank || "").trim().toLowerCase() || "unnamed bank"))
+  ).sort();
+  let idx = distinctBanks.indexOf(key);
+  if (idx === -1) idx = distinctBanks.length; // new/unsaved bank name — park it past the known ones
+  const [c1, c2] = BANK_GRADIENTS[idx % BANK_GRADIENTS.length];
   return `linear-gradient(135deg, ${c1}, ${c2})`;
 }
 
@@ -816,17 +959,164 @@ document.querySelectorAll(".scan-image").forEach((img) => {
 });
 $("#lightbox").addEventListener("click", () => $("#lightbox").classList.add("hidden"));
 
+/* ---------------------- Documents ---------------------- */
+
+const MAX_DOC_SIZE = 15 * 1024 * 1024; // keep IndexedDB + Drive sync payload sane
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(kb < 10 ? 1 : 0)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+function docIcon(mimeType, name) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if ((mimeType || "").startsWith("image/")) return "🖼️";
+  if (mimeType === "application/pdf" || ext === "pdf") return "📕";
+  if (/word/.test(mimeType) || ["doc", "docx"].includes(ext)) return "📝";
+  if (/sheet|excel/.test(mimeType) || ["xls", "xlsx", "csv"].includes(ext)) return "📊";
+  return "📄";
+}
+
+// Documents are stored as data URLs (like card images) but viewed/downloaded
+// via object URLs instead — a data: URL this size can hit per-browser length
+// limits when used as a navigation target or download href.
+function dataUrlToBlob(dataUrl) {
+  const [header, base64] = dataUrl.split(",");
+  const mimeMatch = header.match(/data:(.*?);base64/);
+  const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+function renderDocuments() {
+  const grid = $("#docsGrid");
+  const empty = $("#docsEmptyState");
+  grid.innerHTML = "";
+  if (documents.length === 0) {
+    empty.classList.remove("hidden");
+    grid.classList.add("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  grid.classList.remove("hidden");
+
+  for (const d of documents) {
+    const tile = document.createElement("div");
+    tile.className = "doc-tile";
+    tile.innerHTML = `
+      <div class="doc-tile-top">
+        <div class="doc-icon">${docIcon(d.mimeType, d.name)}</div>
+        <div class="doc-info">
+          <div class="doc-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</div>
+          <div class="doc-meta">${formatBytes(d.size)}</div>
+        </div>
+      </div>
+      <div class="doc-actions">
+        <button type="button" class="btn btn-ghost btn-small" data-doc-view="${d.id}">View</button>
+        <button type="button" class="btn btn-ghost btn-small" data-doc-download="${d.id}">Download</button>
+        <button type="button" class="btn btn-ghost btn-small" data-doc-delete="${d.id}">Delete</button>
+      </div>
+    `;
+    grid.appendChild(tile);
+  }
+}
+
+$("#uploadDocBtn").addEventListener("click", () => $("#docFileInput").click());
+$("#docsEmptyAddBtn").addEventListener("click", () => $("#docFileInput").click());
+
+$("#docFileInput").addEventListener("change", async () => {
+  const file = $("#docFileInput").files[0];
+  $("#docFileInput").value = ""; // allow re-selecting the same file later
+  if (!file) return;
+
+  if (file.size > MAX_DOC_SIZE) {
+    toast(`That file is too big (${formatBytes(file.size)}) — keep documents under ${formatBytes(MAX_DOC_SIZE)}.`);
+    return;
+  }
+
+  try {
+    const dataUrl = await readFileAsDataUrl(file);
+    const id = crypto.randomUUID();
+    const docObj = {
+      name: file.name,
+      mimeType: file.type || "application/octet-stream",
+      size: file.size,
+      dataUrl,
+      addedAt: new Date().toISOString(),
+    };
+    const encrypted = await encryptObj(cryptoKey, docObj);
+    await idbPut("documents", { id, ...encrypted });
+    documents.push({ id, ...docObj });
+    documents.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    renderDocuments();
+    toast("Document uploaded");
+  } catch (err) {
+    console.error("Failed to upload document", err);
+    toast("Couldn't upload that file — try again.");
+  }
+});
+
+$("#docsGrid").addEventListener("click", async (e) => {
+  const viewId = e.target.dataset.docView;
+  const downloadId = e.target.dataset.docDownload;
+  const deleteId = e.target.dataset.docDelete;
+
+  if (viewId) {
+    const d = documents.find((x) => x.id === viewId);
+    if (!d) return;
+    if ((d.mimeType || "").startsWith("image/")) {
+      $("#lightboxImg").src = d.dataUrl;
+      $("#lightbox").classList.remove("hidden");
+    } else {
+      const url = URL.createObjectURL(dataUrlToBlob(d.dataUrl));
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    return;
+  }
+
+  if (downloadId) {
+    const d = documents.find((x) => x.id === downloadId);
+    if (!d) return;
+    const url = URL.createObjectURL(dataUrlToBlob(d.dataUrl));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = d.name;
+    a.click();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  if (deleteId) {
+    const d = documents.find((x) => x.id === deleteId);
+    if (!d) return;
+    if (!confirm(`Delete "${d.name}"? This cannot be undone.`)) return;
+    await idbDelete("documents", deleteId);
+    documents = documents.filter((x) => x.id !== deleteId);
+    renderDocuments();
+    toast("Document deleted");
+  }
+});
+
 /* ---------------------- Export / Import (shared by file + Drive) ---------------------- */
 
 async function buildBackupObject() {
   const meta = await idbGet("meta", "config");
   const cardRecords = await idbGetAll("cards");
+  const documentRecords = await idbGetAll("documents");
   return {
     app: "card-vault",
     version: 1,
     exportedAt: new Date().toISOString(),
     meta,
     cards: cardRecords,
+    documents: documentRecords,
   };
 }
 
@@ -840,14 +1130,20 @@ async function restoreFromBackupObject(backup) {
   }
   await idbClear("meta");
   await idbClear("cards");
+  await idbClear("documents");
   await idbPut("meta", backup.meta);
   for (const rec of backup.cards) {
     await idbPut("cards", rec);
+  }
+  // older backups (pre-Documents feature) simply won't have this field
+  for (const rec of backup.documents || []) {
+    await idbPut("documents", rec);
   }
 
   // force a fresh unlock against the restored vault
   cryptoKey = null;
   cards = [];
+  documents = [];
   appEl.classList.add("hidden");
   lockScreen.classList.remove("hidden");
   setupForm.classList.add("hidden");

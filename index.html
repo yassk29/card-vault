@@ -37,6 +37,10 @@
 <div id="app" class="app hidden">
   <header class="topbar">
     <div class="brand">🔒 Card Vault</div>
+    <div class="tab-switch">
+      <button type="button" id="tabCardsBtn" class="tab-btn active">💳 Cards</button>
+      <button type="button" id="tabDocsBtn" class="tab-btn">📄 Documents</button>
+    </div>
     <input type="search" id="searchInput" class="search-input" placeholder="Search bank, nickname, holder…" />
     <div class="spacer"></div>
     <button id="exportBtn" class="btn btn-ghost" title="Export encrypted backup">Export</button>
@@ -50,21 +54,38 @@
     <button id="drivePushBtn" class="btn btn-ghost hidden" title="Upload your encrypted vault to Google Drive">Sync to Drive</button>
     <button id="drivePullBtn" class="btn btn-ghost hidden" title="Replace this vault with what's stored in Google Drive">Pull from Drive</button>
     <button id="addCardBtn" class="btn btn-primary">+ Add card</button>
+    <button id="changePassBtn" class="btn btn-ghost" title="Change master passphrase">Change passphrase</button>
     <button id="lockBtn" class="btn btn-ghost" title="Lock vault">Lock</button>
   </header>
 
   <main class="content">
-    <div id="emptyState" class="empty-state hidden">
-      <div class="empty-emoji">💳</div>
-      <h2>No cards yet</h2>
-      <p class="muted">Add your first credit or debit card to get started.</p>
-      <button class="btn btn-primary" id="emptyAddBtn">+ Add card</button>
-    </div>
-    <div id="cardGrid" class="card-grid"></div>
+    <section id="cardsSection">
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-emoji">💳</div>
+        <h2>No cards yet</h2>
+        <p class="muted">Add your first credit or debit card to get started.</p>
+        <button class="btn btn-primary" id="emptyAddBtn">+ Add card</button>
+      </div>
+      <div id="cardGrid" class="card-grid"></div>
+    </section>
+
+    <section id="documentsSection" class="hidden">
+      <div class="docs-toolbar">
+        <button type="button" class="btn btn-primary" id="uploadDocBtn">+ Upload document</button>
+      </div>
+      <div id="docsEmptyState" class="empty-state hidden">
+        <div class="empty-emoji">📄</div>
+        <h2>No documents yet</h2>
+        <p class="muted">Upload PDFs, scans, or any file worth keeping handy — encrypted the same way as your cards.</p>
+        <button class="btn btn-primary" id="docsEmptyAddBtn">+ Upload document</button>
+      </div>
+      <div id="docsGrid" class="docs-grid"></div>
+    </section>
   </main>
 </div>
 
 <input type="file" id="importFile" accept="application/json,.json" class="hidden" />
+<input type="file" id="docFileInput" class="hidden" />
 
 <!-- ============ ADD / EDIT MODAL ============ -->
 <div id="editModal" class="modal-backdrop hidden">
@@ -141,6 +162,39 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close>Cancel</button>
         <button type="submit" class="btn btn-primary">Save card</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ CHANGE PASSPHRASE MODAL ============ -->
+<div id="changePassModal" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Change master passphrase</h2>
+      <button class="icon-btn" data-close>✕</button>
+    </div>
+    <form id="changePassForm" class="modal-body" autocomplete="off">
+      <p class="muted small">
+        This re-encrypts every card with a new key. It can take a moment for a
+        large vault — don't close the tab while it's running.
+      </p>
+      <label class="span-2" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+        Current passphrase
+        <input type="password" id="cp_current" required autocomplete="current-password" />
+      </label>
+      <label class="span-2" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+        New passphrase
+        <input type="password" id="cp_new1" required minlength="6" autocomplete="new-password" />
+      </label>
+      <label class="span-2" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+        Confirm new passphrase
+        <input type="password" id="cp_new2" required minlength="6" autocomplete="new-password" />
+      </label>
+      <div id="changePassError" class="form-error hidden"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary">Update passphrase</button>
       </div>
     </form>
   </div>
