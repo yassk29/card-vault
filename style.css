@@ -103,6 +103,7 @@ input:focus, select:focus, textarea:focus {
   white-space: nowrap;
 }
 .btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.6; cursor: wait; transform: none; }
 .btn-primary { background: var(--accent); color: #fff; }
 .btn-primary:hover { background: var(--accent-dark); }
 .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
@@ -137,6 +138,16 @@ input:focus, select:focus, textarea:focus {
   flex-wrap: wrap;
 }
 .brand { font-weight: 700; font-size: 1.05rem; }
+
+.subbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
 
 .drive-profile {
   display: flex;
@@ -206,8 +217,52 @@ input:focus, select:focus, textarea:focus {
 /* ---------- Documents ---------- */
 .docs-toolbar {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 16px;
+}
+.docs-toolbar-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.folder-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.folder-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.folder-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.folder-pill-group { display: flex; align-items: center; gap: 2px; }
+.folder-delete-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 999px;
+}
+.folder-delete-btn:hover { background: var(--surface-2); color: var(--danger); }
+
+.doc-folder-select {
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 5px 8px;
+  border-radius: 8px;
 }
 .docs-grid {
   display: grid;

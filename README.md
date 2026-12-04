@@ -78,8 +78,11 @@ Then visit `http://localhost:2900`.
    tile to view it, reveal the full number/CVV, copy either to your
    clipboard, or zoom into the card photos.
 4. **Documents:** switch to the "Documents" tab to upload any file (PDFs,
-   scans, anything up to 15MB) — encrypted the same way as your cards. View,
-   download, or delete from there.
+   scans, anything up to 25MB) — encrypted the same way as your cards. View,
+   download, or delete from there. Use "+ New folder" to organize documents
+   into folders (e.g. "Identity", "Property") — move a document between
+   folders from the dropdown on its tile; deleting a folder keeps its
+   documents, just marks them Unfiled.
 5. **Back up:** "Export" downloads an encrypted `card-vault-backup-*.json`
    file (still needs your passphrase to read) — useful if you clear browser
    data or move to a new machine. "Import" restores from one of these files.

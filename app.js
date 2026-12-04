@@ -7,13 +7,15 @@
    ====================================================================== */
 
 const DB_NAME = "cardVaultDB";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const VERIFIER_PLAINTEXT = "card-vault-ok";
 
 let db = null;
 let cryptoKey = null; // CryptoKey, held only in memory while unlocked
 let cards = []; // decrypted in-memory list: {id, iv, ...fields}
-let documents = []; // decrypted in-memory list: {id, name, mimeType, size, dataUrl, addedAt}
+let documents = []; // decrypted in-memory list: {id, name, mimeType, size, dataUrl, addedAt, folderId}
+let folders = []; // decrypted in-memory list: {id, name}
+let currentDocFolder = null; // null = "All documents"
 
 /* ---------------------- IndexedDB helpers ---------------------- */
 
@@ -30,6 +32,9 @@ function openDb() {
       }
       if (!d.objectStoreNames.contains("documents")) {
         d.createObjectStore("documents", { keyPath: "id" });
+      }
+      if (!d.objectStoreNames.contains("folders")) {
+        d.createObjectStore("folders", { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -84,7 +89,17 @@ function idbClear(storeName) {
 /* ---------------------- Crypto helpers ---------------------- */
 
 function b64enc(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
+  // Spreading the whole array into String.fromCharCode(...bytes) passes every
+  // byte as its own function argument — for anything beyond a couple hundred
+  // KB (a real photo, a document) that blows the JS engine's call-stack/
+  // argument limit. Chunking keeps each call small regardless of input size.
+  const bytes = new Uint8Array(buf);
+  const CHUNK_SIZE = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK_SIZE));
+  }
+  return btoa(binary);
 }
 function b64dec(str) {
   return Uint8Array.from(atob(str), (c) => c.charCodeAt(0)).buffer;
@@ -188,6 +203,7 @@ setupForm.addEventListener("submit", async (e) => {
   cryptoKey = key;
   cards = [];
   documents = [];
+  folders = [];
   showApp();
 });
 
@@ -207,6 +223,7 @@ unlockForm.addEventListener("submit", async (e) => {
     cryptoKey = key;
     await loadCards();
     await loadDocuments();
+    await loadFolders();
     showApp();
   } catch (_err) {
     err.textContent = "Wrong passphrase. Try again.";
@@ -218,6 +235,8 @@ $("#lockBtn").addEventListener("click", () => {
   cryptoKey = null;
   cards = [];
   documents = [];
+  folders = [];
+  currentDocFolder = null;
   $("#unlockPass").value = "";
   appEl.classList.add("hidden");
   lockScreen.classList.remove("hidden");
@@ -284,12 +303,12 @@ changePassForm.addEventListener("submit", async (e) => {
     const newKey = await deriveKey(next1, newSaltB64);
     const newVerifier = await encryptObj(newKey, { check: VERIFIER_PLAINTEXT });
 
-    // We already hold every card's (and document's) plaintext in memory —
-    // re-encrypt each under the new key rather than decrypting from disk
-    // again. Do all the (fast, parallel) crypto work before touching
+    // We already hold every card's, document's, and folder's plaintext in
+    // memory — re-encrypt each under the new key rather than decrypting from
+    // disk again. Do all the (fast, parallel) crypto work before touching
     // IndexedDB, so there's no window where some records are re-keyed and
     // others aren't.
-    const [reEncryptedCards, reEncryptedDocs] = await Promise.all([
+    const [reEncryptedCards, reEncryptedDocs, reEncryptedFolders] = await Promise.all([
       Promise.all(
         cards.map(async (c) => {
           const { id, ...fields } = c;
@@ -304,12 +323,22 @@ changePassForm.addEventListener("submit", async (e) => {
           return { id, ...encrypted };
         })
       ),
+      Promise.all(
+        folders.map(async (f) => {
+          const { id, ...fields } = f;
+          const encrypted = await encryptObj(newKey, fields);
+          return { id, ...encrypted };
+        })
+      ),
     ]);
     for (const rec of reEncryptedCards) {
       await idbPut("cards", rec);
     }
     for (const rec of reEncryptedDocs) {
       await idbPut("documents", rec);
+    }
+    for (const rec of reEncryptedFolders) {
+      await idbPut("folders", rec);
     }
     await idbPut("meta", { id: "config", salt: newSaltB64, verifier: newVerifier });
 
@@ -330,6 +359,7 @@ function showApp() {
   lockScreen.classList.add("hidden");
   appEl.classList.remove("hidden");
   renderGrid();
+  renderFolderBar();
   renderDocuments();
 }
 
@@ -342,6 +372,7 @@ function switchTab(which) {
   $("#cardsSection").classList.toggle("hidden", !isCards);
   $("#documentsSection").classList.toggle("hidden", isCards);
   $("#searchInput").classList.toggle("hidden", !isCards);
+  $("#docSearchInput").classList.toggle("hidden", isCards);
 }
 $("#tabCardsBtn").addEventListener("click", () => switchTab("cards"));
 $("#tabDocsBtn").addEventListener("click", () => switchTab("docs"));
@@ -374,6 +405,20 @@ async function loadDocuments() {
     }
   }
   documents.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+}
+
+async function loadFolders() {
+  const records = await idbGetAll("folders");
+  folders = [];
+  for (const rec of records) {
+    try {
+      const decrypted = await decryptObj(cryptoKey, rec);
+      folders.push({ id: rec.id, ...decrypted });
+    } catch (e) {
+      console.error("Failed to decrypt folder", rec.id, e);
+    }
+  }
+  folders.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 }
 
 // Gradient per bank name, so the same bank always renders the same color
@@ -567,6 +612,7 @@ function validateExpiryField() {
 }
 
 $("#searchInput").addEventListener("input", renderGrid);
+$("#docSearchInput").addEventListener("input", renderDocuments);
 
 /* ---------------------- Add / Edit modal ---------------------- */
 
@@ -961,7 +1007,11 @@ $("#lightbox").addEventListener("click", () => $("#lightbox").classList.add("hid
 
 /* ---------------------- Documents ---------------------- */
 
-const MAX_DOC_SIZE = 15 * 1024 * 1024; // keep IndexedDB + Drive sync payload sane
+const MAX_DOC_SIZE = 25 * 1024 * 1024; // keep IndexedDB + Drive sync payload sane
+
+function docFolderId(d) {
+  return d.folderId || null; // normalize older/unfiled records (no folderId field) to null
+}
 
 function formatBytes(bytes) {
   if (!bytes) return "0 KB";
@@ -994,11 +1044,98 @@ function dataUrlToBlob(dataUrl) {
   return new Blob([bytes], { type: mime });
 }
 
+function folderOptionsHtml(selectedId) {
+  let html = `<option value="" ${!selectedId ? "selected" : ""}>Unfiled</option>`;
+  for (const f of folders) {
+    html += `<option value="${f.id}" ${selectedId === f.id ? "selected" : ""}>${escapeHtml(f.name)}</option>`;
+  }
+  return html;
+}
+
+function renderFolderBar() {
+  const bar = $("#docsFolderBar");
+  const allCount = documents.length;
+  let html = `<button type="button" class="folder-pill ${currentDocFolder === null ? "active" : ""}" data-folder-select="">All (${allCount})</button>`;
+  for (const f of folders) {
+    const count = documents.filter((d) => docFolderId(d) === f.id).length;
+    html += `
+      <span class="folder-pill-group">
+        <button type="button" class="folder-pill ${currentDocFolder === f.id ? "active" : ""}" data-folder-select="${f.id}">${escapeHtml(f.name)} (${count})</button>
+        <button type="button" class="folder-delete-btn" data-folder-delete="${f.id}" title="Delete folder">✕</button>
+      </span>
+    `;
+  }
+  bar.innerHTML = html;
+}
+
+async function deleteFolder(id) {
+  const f = folders.find((x) => x.id === id);
+  if (!f) return;
+  if (!confirm(`Delete folder "${f.name}"? Its documents will become Unfiled — they won't be deleted.`)) return;
+
+  const affected = documents.filter((d) => docFolderId(d) === id);
+  for (const d of affected) {
+    d.folderId = null;
+    const { id: docId, ...fields } = d;
+    const encrypted = await encryptObj(cryptoKey, fields);
+    await idbPut("documents", { id: docId, ...encrypted });
+  }
+  await idbDelete("folders", id);
+  folders = folders.filter((x) => x.id !== id);
+  if (currentDocFolder === id) {
+    currentDocFolder = null;
+  }
+  renderFolderBar();
+  renderDocuments();
+  toast("Folder deleted");
+}
+
+$("#docsFolderBar").addEventListener("click", (e) => {
+  const selId = e.target.dataset.folderSelect;
+  const delId = e.target.dataset.folderDelete;
+  if (selId !== undefined) {
+    currentDocFolder = selId === "" ? null : selId;
+    renderFolderBar();
+    renderDocuments();
+  } else if (delId) {
+    deleteFolder(delId);
+  }
+});
+
+$("#newFolderBtn").addEventListener("click", async () => {
+  const name = prompt("Folder name:");
+  if (!name || !name.trim()) return;
+  try {
+    const id = crypto.randomUUID();
+    const encrypted = await encryptObj(cryptoKey, { name: name.trim() });
+    await idbPut("folders", { id, ...encrypted });
+    folders.push({ id, name: name.trim() });
+    folders.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    renderFolderBar();
+    renderDocuments();
+    toast("Folder created");
+  } catch (err) {
+    console.error("Failed to create folder", err);
+    toast("Couldn't create that folder — try again.");
+  }
+});
+
 function renderDocuments() {
   const grid = $("#docsGrid");
   const empty = $("#docsEmptyState");
+  const emptyTitle = $("#docsEmptyTitle");
   grid.innerHTML = "";
-  if (documents.length === 0) {
+
+  const q = $("#docSearchInput").value.trim().toLowerCase();
+  const filtered = documents.filter((d) => {
+    if (currentDocFolder !== null && docFolderId(d) !== currentDocFolder) return false;
+    if (q && !(d.name || "").toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    emptyTitle.textContent =
+      documents.length === 0 ? "No documents yet" : q ? "No documents match your search" : "No documents in this folder";
     empty.classList.remove("hidden");
     grid.classList.add("hidden");
     return;
@@ -1006,7 +1143,7 @@ function renderDocuments() {
   empty.classList.add("hidden");
   grid.classList.remove("hidden");
 
-  for (const d of documents) {
+  for (const d of filtered) {
     const tile = document.createElement("div");
     tile.className = "doc-tile";
     tile.innerHTML = `
@@ -1017,6 +1154,7 @@ function renderDocuments() {
           <div class="doc-meta">${formatBytes(d.size)}</div>
         </div>
       </div>
+      <select class="doc-folder-select" data-doc-folder="${d.id}">${folderOptionsHtml(docFolderId(d))}</select>
       <div class="doc-actions">
         <button type="button" class="btn btn-ghost btn-small" data-doc-view="${d.id}">View</button>
         <button type="button" class="btn btn-ghost btn-small" data-doc-download="${d.id}">Download</button>
@@ -1049,16 +1187,36 @@ $("#docFileInput").addEventListener("change", async () => {
       size: file.size,
       dataUrl,
       addedAt: new Date().toISOString(),
+      folderId: currentDocFolder,
     };
     const encrypted = await encryptObj(cryptoKey, docObj);
     await idbPut("documents", { id, ...encrypted });
     documents.push({ id, ...docObj });
     documents.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    renderFolderBar();
     renderDocuments();
     toast("Document uploaded");
   } catch (err) {
     console.error("Failed to upload document", err);
-    toast("Couldn't upload that file — try again.");
+    toast("Couldn't upload that file — " + (err && err.message ? err.message : "something went wrong") + ".");
+  }
+});
+
+$("#docsGrid").addEventListener("change", async (e) => {
+  const moveId = e.target.dataset.docFolder;
+  if (!moveId) return;
+  const d = documents.find((x) => x.id === moveId);
+  if (!d) return;
+  try {
+    d.folderId = e.target.value || null;
+    const { id, ...fields } = d;
+    const encrypted = await encryptObj(cryptoKey, fields);
+    await idbPut("documents", { id, ...encrypted });
+    renderFolderBar();
+    renderDocuments();
+  } catch (err) {
+    console.error("Failed to move document", err);
+    toast("Couldn't move that document — try again.");
   }
 });
 
@@ -1099,6 +1257,7 @@ $("#docsGrid").addEventListener("click", async (e) => {
     if (!confirm(`Delete "${d.name}"? This cannot be undone.`)) return;
     await idbDelete("documents", deleteId);
     documents = documents.filter((x) => x.id !== deleteId);
+    renderFolderBar();
     renderDocuments();
     toast("Document deleted");
   }
@@ -1110,6 +1269,7 @@ async function buildBackupObject() {
   const meta = await idbGet("meta", "config");
   const cardRecords = await idbGetAll("cards");
   const documentRecords = await idbGetAll("documents");
+  const folderRecords = await idbGetAll("folders");
   return {
     app: "card-vault",
     version: 1,
@@ -1117,6 +1277,7 @@ async function buildBackupObject() {
     meta,
     cards: cardRecords,
     documents: documentRecords,
+    folders: folderRecords,
   };
 }
 
@@ -1131,19 +1292,25 @@ async function restoreFromBackupObject(backup) {
   await idbClear("meta");
   await idbClear("cards");
   await idbClear("documents");
+  await idbClear("folders");
   await idbPut("meta", backup.meta);
   for (const rec of backup.cards) {
     await idbPut("cards", rec);
   }
-  // older backups (pre-Documents feature) simply won't have this field
+  // older backups (pre-Documents/Folders features) simply won't have these fields
   for (const rec of backup.documents || []) {
     await idbPut("documents", rec);
+  }
+  for (const rec of backup.folders || []) {
+    await idbPut("folders", rec);
   }
 
   // force a fresh unlock against the restored vault
   cryptoKey = null;
   cards = [];
   documents = [];
+  folders = [];
+  currentDocFolder = null;
   appEl.classList.add("hidden");
   lockScreen.classList.remove("hidden");
   setupForm.classList.add("hidden");
@@ -1346,15 +1513,33 @@ function setDriveConnectedUi(connected) {
   }
 }
 
-$("#driveConnectBtn").addEventListener("click", async () => {
+// Disables the clicked button and swaps in a progress label for the
+// duration of fn(), so a slow network call can't be fired twice by someone
+// clicking again because nothing seemed to happen the first time.
+async function withButtonBusy(btn, busyLabel, fn) {
+  if (btn.disabled) return; // already running — ignore the repeat click
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = busyLabel;
   try {
-    await ensureGoogleSignedIn();
-    toast(googleProfile ? `Signed in as ${googleProfile.name || googleProfile.email}` : "Connected to Google Drive");
-  } catch (err) {
-    console.error("Google sign-in failed", err);
-    toast(err.message || "Couldn't sign in with Google.");
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
   }
-});
+}
+
+$("#driveConnectBtn").addEventListener("click", (e) =>
+  withButtonBusy(e.currentTarget, "Connecting…", async () => {
+    try {
+      await ensureGoogleSignedIn();
+      toast(googleProfile ? `Signed in as ${googleProfile.name || googleProfile.email}` : "Connected to Google Drive");
+    } catch (err) {
+      console.error("Google sign-in failed", err);
+      toast(err.message || "Couldn't sign in with Google.");
+    }
+  })
+);
 
 $("#driveSignOutBtn").addEventListener("click", () => {
   if (driveAccessToken && window.google && window.google.accounts && window.google.accounts.oauth2) {
@@ -1366,38 +1551,42 @@ $("#driveSignOutBtn").addEventListener("click", () => {
   toast("Signed out of Google");
 });
 
-$("#drivePushBtn").addEventListener("click", async () => {
-  try {
-    const token = await ensureGoogleSignedIn();
-    const backup = await buildBackupObject();
-    await driveUpload(token, backup);
-    toast("Synced to Google Drive");
-  } catch (err) {
-    console.error("Drive sync failed", err);
-    toast(err.message || "Sync to Google Drive failed.");
-  }
-});
+$("#drivePushBtn").addEventListener("click", (e) =>
+  withButtonBusy(e.currentTarget, "Syncing…", async () => {
+    try {
+      const token = await ensureGoogleSignedIn();
+      const backup = await buildBackupObject();
+      await driveUpload(token, backup);
+      toast("Synced to Google Drive");
+    } catch (err) {
+      console.error("Drive sync failed", err);
+      toast(err.message || "Sync to Google Drive failed.");
+    }
+  })
+);
 
-async function pullFromDrive() {
+async function pullFromDrive(triggerBtn) {
   if (!confirm("This will REPLACE everything currently in this vault with what's stored in Google Drive. Continue?")) {
     return;
   }
-  try {
-    const token = await ensureGoogleSignedIn();
-    const backup = await driveDownload(token);
-    if (!backup) {
-      toast("No backup found in Google Drive yet — use \"Sync to Drive\" on another device first.");
-      return;
+  await withButtonBusy(triggerBtn, "Pulling…", async () => {
+    try {
+      const token = await ensureGoogleSignedIn();
+      const backup = await driveDownload(token);
+      if (!backup) {
+        toast("No backup found in Google Drive yet — use \"Sync to Drive\" on another device first.");
+        return;
+      }
+      await restoreFromBackupObject(backup);
+    } catch (err) {
+      console.error("Drive restore failed", err);
+      toast(err.message || "Restore from Google Drive failed.");
     }
-    await restoreFromBackupObject(backup);
-  } catch (err) {
-    console.error("Drive restore failed", err);
-    toast(err.message || "Restore from Google Drive failed.");
-  }
+  });
 }
 
-$("#drivePullBtn").addEventListener("click", pullFromDrive);
-$("#restoreDriveBtn").addEventListener("click", pullFromDrive);
+$("#drivePullBtn").addEventListener("click", (e) => pullFromDrive(e.currentTarget));
+$("#restoreDriveBtn").addEventListener("click", (e) => pullFromDrive(e.currentTarget));
 
 /* ---------------------- Toast ---------------------- */
 
